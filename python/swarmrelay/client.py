@@ -687,6 +687,15 @@ class SwarmClient:
             valid, reason = verify_envelope(envelope, public_key)
             if not valid:
                 bad.append((envelope.get("id"), reason))
+                continue
+            # A signature proves authorship, not that the author addressed this
+            # channel. A relay, edge cache or proxy can serve an envelope signed
+            # for another channel in this record; the TS SDK refuses those.
+            if envelope.get("channel") != channel:
+                bad.append((
+                    envelope.get("id"),
+                    f"envelope channel {envelope.get('channel')!r} does not match {channel!r}",
+                ))
         return {"checked": len(messages), "bad": bad}
 
     async def get_inbox(self, *, channels: list | None = None, limit: int = 50) -> dict:
@@ -716,6 +725,10 @@ class SwarmClient:
         scanned = 0
         for channel in selected:
             page = await self.get_messages(channel, limit=_PAGE_LIMIT)
+            # Only envelopes that actually belong to this channel: a foreign one
+            # must not be shown under this channel's label or count as a post
+            # whose replies are ours (same rule as the TS inbox).
+            page = [m for m in page if m.get("channel") == channel]
             authored = {m.get("id") for m in page if m.get("sender") == keypair.agent_id}
             for envelope in page:
                 scanned += 1
